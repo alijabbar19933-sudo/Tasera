@@ -133,6 +133,10 @@ label>span{font-size:13px;color:var(--muted)}
 .priceBox.sale input{border-color:var(--good)}
 .scanbig{width:100%;margin-bottom:14px;min-height:52px;font-size:16px}
 .idrow{display:flex;gap:12px;align-items:flex-start;margin-bottom:4px}
+.bcchips{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 10px}
+.bcchips:empty{display:none}
+.bcchip{display:inline-flex;align-items:center;gap:6px;direction:ltr;background:var(--surface-2);border:1px solid var(--line);border-radius:999px;padding:2px 4px 2px 12px;font-size:14px;font-weight:600}
+.bcchip button{border:0;background:transparent;color:var(--muted);font-size:18px;line-height:1;min-width:32px;min-height:32px;border-radius:50%}
 .idfields{flex:1;min-width:0}
 .pic{display:grid;gap:4px;justify-items:center;flex:none}
 .pictile{width:92px;height:92px;border:1.5px dashed var(--line);border-radius:12px;background:var(--surface);display:grid;place-items:center;overflow:hidden;padding:0;color:var(--muted);font-weight:600;font-size:13px}
@@ -300,8 +304,10 @@ label>span{font-size:13px;color:var(--muted)}
             <button class="iconbtn mic" type="button" data-mic="f-name" aria-pressed="false" hidden>صوت</button>
           </div>
           <div class="frow">
-            <label><span>الباركود</span><input id="f-barcode" inputmode="numeric" placeholder="يُملأ بالمسح أو اكتبه" maxlength="64"></label>
+            <label><span>الباركود</span><input id="f-barcode" inputmode="numeric" placeholder="امسح أو اكتب ثم إضافة" maxlength="64"></label>
+            <button class="iconbtn" id="bcAdd" type="button">إضافة</button>
           </div>
+          <div class="bcchips" id="bcChips" aria-live="polite"></div>
         </div>
       </div>
 
@@ -398,6 +404,9 @@ function toNum(v){
   const n=Number(s); return Number.isFinite(n)?n:NaN;
 }
 const cleanBC=s=>latinDigits(s==null?'':s).replace(/[^0-9A-Za-z\-]/g,'').slice(0,64);
+const uniq=a=>[...new Set(a)];
+/* every barcode of an entry: the first one (kept in `barcode` for older data) plus the extra ones */
+const bcs=e=>uniq([e&&e.barcode].concat((e&&e.barcodes)||[]).map(cleanBC).filter(Boolean)).slice(0,12);
 function cleanImg(s){s=String(s==null?'':s);return /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]{20,150000}$/.test(s)?s:'';}
 const fmt=n=>Number.isFinite(n)?n.toLocaleString('en-US',{maximumFractionDigits:2}):'—';
 const money=n=>n!=null&&Number.isFinite(n)?fmt(n):'—';
@@ -427,7 +436,7 @@ function clean(e){
   const tr=toNum(e.transport),sp=toNum(e.salePrice),pv=toNum(e.profitVal);
   const pt=(e.profitType==='amt'||e.profitType==='pct')&&pv>0&&!(sp>0)?e.profitType:'';
   return {
-    id:String(e.id||''),name,barcode:cleanBC(e.barcode),image:cleanImg(e.image),unit:String(e.unit||'').trim().slice(0,40),
+    id:String(e.id||''),name,barcode:bcs(e)[0]||'',barcodes:bcs(e),image:cleanImg(e.image),unit:String(e.unit||'').trim().slice(0,40),
     pieces,price:price+(tr>0?tr:0),salePrice:sp>0?sp:0,
     date:/^\d{4}-\d{2}-\d{2}$/.test(e.date||'')?e.date:today(),
     profitType:pt,profitVal:pt?pv:0,createdAt:Number(e.createdAt)||Date.now()
@@ -447,9 +456,19 @@ function marginChip(cost,sale){
   if(d<=-0.005)return `<span class="chip bad">سعر البيع أقل من الشراء بـ ${fmt(-d)}</span>`;
   return '<span class="chip same">بلا ربح</span>';
 }
-let BC=new Map();
-function buildBC(){BC=new Map();for(const e of S.entries){if(e.barcode)BC.set(keyOf(e.name),e.barcode);}}
-const gk=e=>{const b=e.barcode||BC.get(keyOf(e.name));return b?'b:'+b:'n:'+keyOf(e.name);};
+let BCP=new Map(),BCN=new Map();
+const bfind=c=>{let r=c;while(BCP.has(r)&&BCP.get(r)!==r)r=BCP.get(r);return r;};
+function buildBC(){
+  BCP=new Map();BCN=new Map();
+  const un=(a,b)=>{const x=bfind(a),y=bfind(b);if(x!==y)BCP.set(y,x);};
+  for(const e of S.entries){
+    const cs=bcs(e);
+    for(const c of cs)if(!BCP.has(c))BCP.set(c,c);
+    for(let i=1;i<cs.length;i++)un(cs[0],cs[i]);
+    if(cs.length)BCN.set(keyOf(e.name),cs[0]);
+  }
+}
+const gk=e=>{const cs=bcs(e);const c=cs[0]||BCN.get(keyOf(e.name));return c?'b:'+bfind(c):'n:'+keyOf(e.name);};
 function groupsOf(list){
   buildBC();
   const m=new Map();
@@ -458,15 +477,17 @@ function groupsOf(list){
   for(const [k,arr] of m){
     arr.sort(asc);
     const latest=arr[arr.length-1];
-    out.push({key:k,name:latest.name,image:arr.map(x=>x.image).filter(Boolean).pop()||'',barcode:arr.map(x=>x.barcode).filter(Boolean).pop()||'',entries:arr,latest,prev:arr.length>1?arr[arr.length-2]:null,min:Math.min(...arr.map(costOf))});
+    const codes=uniq([].concat(...arr.map(bcs)));
+    out.push({key:k,name:latest.name,image:arr.map(x=>x.image).filter(Boolean).pop()||'',barcode:codes[0]||'',codes,entries:arr,latest,prev:arr.length>1?arr[arr.length-2]:null,min:Math.min(...arr.map(costOf))});
   }
   out.sort((a,b)=>ord(a.latest)<ord(b.latest)?1:-1);
   return out;
 }
-function related(name,barcode,excludeId){
+function related(name,barcodes,excludeId){
   buildBC();
   const nk=keyOf(name);
-  return S.entries.filter(x=>x.id!==excludeId&&((barcode&&gk(x)==='b:'+barcode)||(nk&&keyOf(x.name)===nk)));
+  const ks=new Set([].concat(barcodes||[]).map(cleanBC).filter(Boolean).map(c=>'b:'+bfind(c)));
+  return S.entries.filter(x=>x.id!==excludeId&&((ks.size&&ks.has(gk(x)))||(nk&&keyOf(x.name)===nk)));
 }
 
 /* ---------- local storage (IndexedDB, with fallbacks) ---------- */
@@ -696,7 +717,7 @@ function card(g){
 function render(){
   const all=groupsOf(S.entries);
   const q=keyOf(S.q),qb=cleanBC(S.q);
-  const gs=q?all.filter(g=>g.entries.some(e=>keyOf(e.name).includes(q)||(qb&&e.barcode&&e.barcode.includes(qb)))||(qb&&g.barcode.includes(qb))):all;
+  const gs=q?all.filter(g=>g.entries.some(e=>keyOf(e.name).includes(q)||(qb&&bcs(e).some(c=>c.includes(qb))))||(qb&&g.codes.some(c=>c.includes(qb)))):all;
   $('#stats').textContent=`${all.length} سلعة · ${S.entries.length} تسعيرة`;
   const n=[];
   if(S.mode==='mem')n.push('<div class="notice bad">هذا المتصفح لا يسمح بحفظ البيانات (ربما وضع التصفح الخاص). ستضيع التسعيرات عند إغلاق الصفحة.</div>');
@@ -720,7 +741,7 @@ function render(){
 /* ---------- price card ---------- */
 const P={entry:null};
 function showPriceFor(e,badge,canNew){
-  const rel=related(e.name,e.barcode,e.id);
+  const rel=related(e.name,bcs(e),e.id);
   const prev=rel.filter(x=>ord(x)<ord(e)).sort(asc).pop()||null;
   let img=e.image;
   if(!img){const w=rel.filter(x=>x.image).sort(asc).pop();img=w?w.image:'';}
@@ -755,7 +776,7 @@ function renderDetail(){
   const g=groupsOf(S.entries).find(x=>x.key===D.key);
   if(!g){$('#detail').hidden=true;return;}
   $('#d-title').textContent=g.name;
-  $('#d-sub').textContent=`${g.entries.length} تسعيرة · أقل سعر شراء ${fmt(g.min)} ${CUR}${g.barcode?' · باركود '+g.barcode:''}`;
+  $('#d-sub').textContent=`${g.entries.length} تسعيرة · أقل سعر شراء ${fmt(g.min)} ${CUR}${g.codes.length?' · '+(g.codes.length>1?'الباركودات ':'باركود ')+g.codes.join(' · '):''}`;
   let h=g.image?`<img class="detail-pic" src="${esc(g.image)}" alt="${esc(g.name)}">`:'';
   if(g.entries.length>1){
     const v=g.entries.map(costOf);
@@ -796,10 +817,10 @@ function fillLists(){
 }
 function openForm(o){
   o=o||{};
-  F.editing=o.id||null;F.created=o.createdAt||null;F.image=cleanImg(o.image);
+  F.editing=o.id||null;F.created=o.createdAt||null;F.image=cleanImg(o.image);F.codes=bcs(o);
   $('#formTitle').textContent=o.id?'تعديل التسعيرة':'اشتريت سلعة';
   $('#f-name').value=o.name||'';
-  $('#f-barcode').value=o.barcode||'';
+  $('#f-barcode').value='';renderCodes();
   $('#f-unit').value=o.unit||'';
   $('#f-pieces').value=o.pieces!=null&&o.pieces!==1?String(o.pieces):'';
   $('#f-price').value=o.price!=null?String(o.price):'';
@@ -808,16 +829,34 @@ function openForm(o){
   $('#f-date').value=o.date||today();
   $('#formErr').textContent='';$('#saveBtn').disabled=false;
   if(!o.id&&!F.image){
-    const r=related(o.name||'',o.barcode||'',null).filter(x=>x.image).sort(asc);
+    const r=related(o.name||'',F.codes,null).filter(x=>x.image).sort(asc);
     if(r.length)F.image=r[r.length-1].image;
   }
   renderPic();fillLists();$('#priceOv').hidden=true;$('#formOv').hidden=false;updateCalc();
   setTimeout(()=>{($('#f-name').value?$('#f-price'):$('#f-name')).focus();},60);
 }
+function allCodes(){const p=cleanBC($('#f-barcode').value);return uniq((F.codes||[]).concat(p?[p]:[])).slice(0,12);}
+function renderCodes(){
+  const box=$('#bcChips');box.textContent='';
+  (F.codes||[]).forEach(c=>{
+    const ch=document.createElement('span');ch.className='bcchip';
+    const t=document.createElement('span');t.textContent=c;
+    const x=document.createElement('button');x.type='button';x.textContent='×';x.setAttribute('aria-label','حذف الباركود '+c);
+    x.addEventListener('click',()=>{F.codes=F.codes.filter(y=>y!==c);renderCodes();updateCalc();});
+    ch.append(t,x);box.appendChild(ch);
+  });
+}
+function addCode(c){
+  c=cleanBC(c);if(!c)return false;
+  if(!F.codes)F.codes=[];
+  if(F.codes.includes(c)){$('#f-barcode').value='';return false;}
+  if(F.codes.length>=12){toast('الحد الأعلى 12 باركود للسلعة.');return false;}
+  F.codes.push(c);$('#f-barcode').value='';renderCodes();return true;
+}
 function readForm(){
   const pc=toNum($('#f-pieces').value),sp=toNum($('#f-sale').value);
   return {
-    name:$('#f-name').value.trim(),barcode:cleanBC($('#f-barcode').value),unit:$('#f-unit').value.trim(),
+    name:$('#f-name').value.trim(),barcode:allCodes()[0]||'',barcodes:allCodes(),unit:$('#f-unit').value.trim(),
     pieces:pc>0?pc:1,price:toNum($('#f-price').value),salePrice:sp>0?sp:0,
     date:$('#f-date').value||today(),image:F.image
   };
@@ -826,7 +865,7 @@ function updateCalc(){
   const v=readForm(),ok=v.pieces>0&&v.price>0;
   const cost=ok?v.price/v.pieces:NaN;
   $('#perPiece').textContent=ok&&v.pieces>1?`سعر القطعة = ${fmt(v.price)} ÷ ${fmt(v.pieces)} = ${fmt(cost)} ${CUR}`:'';
-  const others=(v.name||v.barcode)?related(v.name,v.barcode,F.editing):[];
+  const others=(v.name||v.barcode)?related(v.name,v.barcodes,F.editing):[];
   const t=Object.assign({},v,{createdAt:F.created||Date.now()});
   const prev=others.filter(x=>ord(x)<ord(t)).sort(asc).pop()||null;
   const minO=others.length?Math.min(...others.map(costOf)):null;
@@ -848,7 +887,7 @@ function prefillFrom(name,barcode){
   if(!rel.length)return false;
   const e=rel[rel.length-1];
   if(!$('#f-name').value)$('#f-name').value=e.name;
-  if(!$('#f-barcode').value&&e.barcode)$('#f-barcode').value=e.barcode;
+  rel.forEach(x=>bcs(x).forEach(c=>{if(!(F.codes||[]).includes(c)&&(F.codes||[]).length<12){F.codes=(F.codes||[]).concat(c);}}));renderCodes();
   if(!$('#f-unit').value)$('#f-unit').value=e.unit||'';
   if(!$('#f-pieces').value&&e.pieces!==1)$('#f-pieces').value=String(e.pieces);
   if(!$('#f-sale').value){const s=saleOf(e);if(s>0)$('#f-sale').value=String(r2(s));}
@@ -861,9 +900,9 @@ function formError(e){
   return 'تعذر الحفظ. حاول مرة أخرى.';
 }
 $('#form').addEventListener('input',updateCalc);
-$('#f-name').addEventListener('change',()=>{prefillFrom($('#f-name').value.trim(),cleanBC($('#f-barcode').value));});
+$('#f-name').addEventListener('change',()=>{prefillFrom($('#f-name').value.trim(),allCodes());});
 $('#f-barcode').addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();applyBarcode(cleanBC(ev.target.value));}});
-$('#f-barcode').addEventListener('change',()=>{const b=cleanBC($('#f-barcode').value);if(b)applyBarcode(b,true);});
+$('#bcAdd').addEventListener('click',()=>{const b=cleanBC($('#f-barcode').value);if(b)applyBarcode(b);else $('#f-barcode').focus();});
 $('#form').addEventListener('submit',async ev=>{
   ev.preventDefault();
   const v=readForm(),err=$('#formErr');
@@ -1124,14 +1163,22 @@ $('#scanFile').addEventListener('change',async ev=>{
 function lookupBarcode(code){
   const rel=related('',code,null).sort(asc);
   if(rel.length)showPriceFor(rel[rel.length-1],'سعر السلعة',true);
-  else{openForm({barcode:code});toast('باركود جديد. اكتب اسم السلعة وسعرها.');}
+  else{openForm({barcode:code});toast('باركود جديد. اكتب اسم السلعة وسعرها، أو اسم سلعة موجودة لربطه بها.');}
 }
 function applyBarcode(code,silent){
+  code=cleanBC(code);
   if(!code)return;
-  $('#f-barcode').value=code;
-  const found=prefillFrom($('#f-name').value.trim(),code);
-  if(found){if(!silent)toast('تعرفت على السلعة: '+$('#f-name').value);$('#f-price').focus();}
-  else{updateCalc();if(!silent)toast('باركود جديد. اكتب اسم السلعة وسعرها.');}
+  const had=(F.codes||[]).includes(code);
+  const name=$('#f-name').value.trim();
+  const found=prefillFrom(name,code);
+  addCode(code);
+  if(found){
+    if(!silent)toast('تعرفت على السلعة: '+$('#f-name').value);
+    $('#f-price').focus();
+  }else{
+    updateCalc();
+    if(!silent)toast(had?'هذا الباركود مضاف مسبقاً.':name?'أُضيف باركود آخر لهذه السلعة.':'باركود جديد. اكتب اسم السلعة وسعرها، أو اسم سلعة موجودة لربطه بها.');
+  }
 }
 $('#scanMain').addEventListener('click',()=>openScanner(lookupBarcode));
 $('#scanTop').addEventListener('click',()=>openScanner(c=>applyBarcode(c)));
@@ -1215,7 +1262,7 @@ $('#exCsv').addEventListener('click',()=>{
   const head=['السلعة','الباركود','الكمية','الوحدة','المدفوع للكمية','سعر الشراء للقطعة','سعر البيع للقطعة','التاريخ'];
   const rows=S.entries.slice().sort((a,b)=>ord(a)<ord(b)?1:-1).map(e=>{
     const s=saleOf(e);
-    return [e.name,e.barcode,e.pieces,e.unit,e.price,r2(costOf(e)),s!=null?r2(s):'',e.date].map(csvCell).join(',');
+    return [e.name,bcs(e).join(' '),e.pieces,e.unit,e.price,r2(costOf(e)),s!=null?r2(s):'',e.date].map(csvCell).join(',');
   });
   download(`pricing-ledger-${today()}.csv`,'text/csv;charset=utf-8','﻿'+[head.map(csvCell).join(',')].concat(rows).join('\r\n'));
 });
@@ -1259,12 +1306,12 @@ document.addEventListener('click',ev=>{
   if(nn){openForm({name:nn.dataset.newname});return;}
   if(t.id==='pNew'){
     const e=P.entry;if(!e)return;
-    openForm({name:e.name,barcode:e.barcode,image:e.image,unit:e.unit,pieces:e.pieces,salePrice:saleOf(e)});
+    openForm({name:e.name,barcodes:bcs(e),image:e.image,unit:e.unit,pieces:e.pieces,salePrice:saleOf(e)});
     return;
   }
   if(t.id==='newForThis'){
     const g=groupsOf(S.entries).find(x=>x.key===D.key);
-    if(g){const e=g.latest;openForm({name:e.name,barcode:g.barcode,image:g.image,unit:e.unit,pieces:e.pieces,salePrice:saleOf(e)});}
+    if(g){const e=g.latest;openForm({name:e.name,barcodes:g.codes,image:g.image,unit:e.unit,pieces:e.pieces,salePrice:saleOf(e)});}
     return;
   }
   const act=t.closest('[data-act]');
