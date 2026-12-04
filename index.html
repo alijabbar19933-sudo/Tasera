@@ -915,7 +915,7 @@ async function openScanner(cb){
   $('#scanOv').hidden=false;$('#scanTorch').hidden=true;scMsg('جارٍ فتح الكاميرا…');
   if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)){scMsg('هذا المتصفح لا يسمح بالكاميرا الحية. التقط صورة للباركود.');return;}
   const tok=++SC.tok,video=$('#sv');
-  const cons={video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false};
+  const cons={video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false};
   try{
     if('BarcodeDetector' in window){
       const stream=await navigator.mediaDevices.getUserMedia(cons);
@@ -946,6 +946,7 @@ async function openScanner(cb){
       SC.on=true;
       SC.zx=new Z.BrowserMultiFormatReader(hints,120);
       await SC.zx.decodeFromConstraints(cons,video,res=>{if(res&&SC.on&&tok===SC.tok)onScanCode(res.getText());});
+      try{const tr=video.srcObject&&video.srcObject.getVideoTracks&&video.srcObject.getVideoTracks()[0];if(tr){SC.track=tr;try{await tr.applyConstraints({advanced:[{focusMode:'continuous'}]});}catch(_){}try{const c=tr.getCapabilities&&tr.getCapabilities();if(c&&c.torch)$('#scanTorch').hidden=false;}catch(_){}}}catch(_){}
     }
     if(tok===SC.tok)scMsg('وجّه الباركود داخل الإطار');
   }catch(e){
